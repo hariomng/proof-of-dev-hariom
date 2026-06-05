@@ -22,8 +22,16 @@ function isValidNetwork(network: unknown): network is "mainnet" | "sepolia" {
   return network === "mainnet" || network === "sepolia";
 }
 
-function safeNetwork(network: unknown): "mainnet" | "sepolia" {
-  return isValidNetwork(network) ? network : "mainnet";
+function parseNetwork(network: unknown): "mainnet" | "sepolia" {
+  if (network === undefined || network === null || network === "") {
+    return "mainnet";
+  }
+  if (!isValidNetwork(network)) {
+    throw new Error(
+      "INVALID_REQUEST: network must be 'mainnet' or 'sepolia'",
+    );
+  }
+  return network;
 }
 
 // ─── Request body ─────────────────────────────────────────────────────────────
@@ -51,7 +59,7 @@ export function validateAnalysisRequest(body: unknown): ValidatedAnalysisRequest
 
   return {
     address: normalizeAddress(b.address as string),
-    network: safeNetwork(b.network),
+    network: parseNetwork(b.network),
     includeENS: b.includeENS === true,
   };
 }

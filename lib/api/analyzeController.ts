@@ -16,8 +16,16 @@ import { consentFromRequest, ConsentConfig } from "@/lib/privacy/consent";
 import { filterContracts, filterENS } from "@/lib/privacy/filters";
 import { buildReputationProfile } from "@/lib/core/reputation";
 import { AppError } from "@/lib/errors/AppError";
+import { config } from "@/lib/config";
+import { isConfigured } from "@/lib/core/env";
 import { logger } from "@/lib/logger";
 import { AnalysisResponse, ENSProfile } from "@/lib/types";
+
+export interface AnalysisResult {
+  data: AnalysisResponse;
+  /** True when one or more upstream data sources failed (HTTP 206) */
+  partial: boolean;
+}
 
 // ─── Pipeline ─────────────────────────────────────────────────────────────────
 
@@ -26,6 +34,23 @@ interface DataFlags {
   etherscanFailed: boolean;
   ensFailed: boolean;
   includesENS: boolean;
+}
+
+/** Mirrors warning logic in reputation.ts — drives HTTP 206 for the UI */
+export function isPartialAnalysis(flags: DataFlags): boolean {
+  if (flags.alchemyFailed && flags.etherscanFailed) return true;
+  if (flags.etherscanFailed) return true;
+  if (flags.includesENS && flags.ensFailed) return true;
+  return false;
+}
+
+function assertAnalysisDependencies(): void {
+  if (!isConfigured(config.alchemy.apiKey)) {
+    throw AppError.internal("NEXT_PUBLIC_ALCHEMY_API_KEY is not configured");
+  }
+  if (!isConfigured(config.etherscan.apiKey)) {
+    throw AppError.internal("ETHERSCAN_API_KEY is not configured");
+  }
 }
 
 async function fetchContracts(
@@ -66,7 +91,9 @@ async function fetchENS(
   }
 }
 
-async function runPipeline(body: unknown): Promise<AnalysisResponse> {
+async function runPipeline(body: unknown): Promise<AnalysisResult> {
+  assertAnalysisDependencies();
+
   // Step 1 — Validate
   let request;
   try {
@@ -123,15 +150,18 @@ async function runPipeline(body: unknown): Promise<AnalysisResponse> {
 
   // Step 6 — Return
   return {
-    address,
-    ens: filteredENS,
-    contracts: filteredContracts,
-    profile,
-    analyzedAt: Math.floor(Date.now() / 1000),
-    includesENS: includeENS,
+    data: {
+      address,
+      ens: filteredENS,
+      contracts: filteredContracts,
+      profile,
+      analyzedAt: Math.floor(Date.now() / 1000),
+      includesENS: includeENS,
+    },
+    partial: isPartialAnalysis(dataFlags),
   };
 }
 
-export async function enqueueAnalysis(body: unknown): Promise<AnalysisResponse> {
+export async function enqueueAnalysis(body: unknown): Promise<AnalysisResult> {
   return runPipeline(body);
 }
